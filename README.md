@@ -1,72 +1,103 @@
-# ZBRA Challenge
+# 🔐 Password Rules Form
 
-- As instruções para o teste estão dentro do diretório `instructions`;
-- Indicamos que use React, Angular ou TypeScript (fique à vontade);
-- Você terá 3 dias para entregar o projeto (tudo bem se levar um pouco mais de tempo);
-- Consideraremos apenas código presente no branch `main`;
-- Com este projeto, queremos entender seus conhecimentos!
+**A small Next.js 13 form whose password rules are pluggable predicates composed into a Yup schema.**
+Name, e-mail and a 6-digit password that has to satisfy a set of rules that "may change at any time". Built as a technical challenge, kept as a reference for how I keep validation logic out of components.
 
-E por fim, esperamos que você entregue o seu melhor!
+[![Next.js](https://img.shields.io/badge/Next.js-13-000000?logo=nextdotjs&logoColor=white)](https://nextjs.org)
+[![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)](https://react.dev)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 
 ---
 
-## Iniciando
+## ✨ What it does
 
-Esse é um projeto [Next.js](https://nextjs.org/) iniciado com [`create-next-app`](https://github.com/vercel/next.js/tree/canary/packages/create-next-app).
+1. **Fill in** name, e-mail and password. Each field validates on change and on blur, and shows the first violated rule right under the input, in red.
+2. **See the password turn green** with "Senha válida!" as soon as it passes every rule: six digits, within `184759` to `856920`, at least one pair of equal adjacent digits, digits never decreasing from left to right.
+3. **Submit** once the form is dirty and valid. The whole `fieldset` and the button lock while the request is in flight (the button reads "Enviando..."), then a success or error alert appears next to the button.
 
-Primeiramente, instale as dependencias usando o NPM:
+The result is POSTed to the challenge's mock API. On a phone the footer stacks vertically and the button stretches to full width.
+
+---
+
+## 🧠 Design decisions
+
+**Rules are plain predicates, the schema is the registry.** Every password rule in `src/utils/validations.ts` is a pure `(value: number) => boolean` function (`passwordSixDigits`, `passwordSameAdjacents`, `passwordAscAdjacents`) and the range check uses Yup's own `min`/`max`. The exported schema composes them with `Yup.number().test(name, message, predicate)`. Adding a rule is one predicate plus one `.test()` line; removing one is deleting that line. Nothing else in the app knows which rules exist.
+
+**The form only knows about a schema.** `MainForm` imports the default export of `validations.ts` and hands it to `useFormik({ validationSchema })`. Field errors reach the UI as `errors.password`, so a rule change never touches a component, a test of a component, or the e2e suite's selectors. The same file also owns the name and e-mail rules, so there is a single place to read what "valid form" means.
+
+**Rules are ordered from structural to specific.** Yup stops at the first failing test per field, so the chain goes: numeric (`typeError`), six digits, lower bound, upper bound, equal adjacents, ascending digits. The user sees one violation at a time, but always the most fundamental one, and never a confusing "needs adjacent equal digits" on a 3-digit input.
+
+**Formik owns every bit of form state.** `dirty`, `isValid` and `isSubmitting` are read straight from `useFormik` and drive the only two behaviours the challenge cares about: the submit button is `disabled={!dirty || !isValid || isSubmitting}`, and the `<fieldset disabled={isSubmitting}>` (plus a `disabled` prop per field, for styling) freezes the inputs during the request. No extra `useState` for loading or validity.
+
+**The API call never throws into the UI.** `src/api/password.api.ts` exposes one function, `fetchPasswordValidation`, that POSTs the form values with `fetch` and always resolves to an `IResponse { ok, message }`. A non-2xx status or a network error both become `{ ok: false }` with a user-facing message, which is exactly what the challenge asked for: "be prepared in case the expected result does not come in the future". The endpoint is an exported constant so tests can assert the exact call.
+
+**Three dumb components with state as modifier classes.** `TextField`, `AlertBox` and `ActionButton` receive everything through props and render a root class plus `-error`, `-success` or `-disabled` modifiers. `TextField` gives error precedence over success, so a field can never be green and red at once. Styles are co-located (`*.styles.scss`) and scoped by the root class, RSCSS style.
+
+**ITCSS for the global layers, variables as CSS custom properties.** `src/styles/` has `1-settings` (colour tokens on `:root`), `2-tools` (the `mobile-screen` mixin at 768px), `3-generic` (normalize + reset) and `4-base` (element defaults). Components import only `2-tools` when they need the breakpoint, so the cascade stays predictable.
+
+**App Router, but client code only where it is needed.** `src/app/layout.tsx` is a server component that loads the Inter font through `next/font` and the global SCSS; `page.tsx` renders `MainForm`. `MainForm` and the three components are marked `"use client"` because they hold Formik state and handlers.
+
+---
+
+## 🧪 Quality
+
+- **Unit tests** with Jest (`next/jest` preset, jsdom) and Testing Library, 6 spec files:
+  - `validations.spec.ts` exercises each rule predicate in isolation with inputs generated by faker (random digit sequences shuffled, sorted or mirrored to break or satisfy a single rule).
+  - `password.api.spec.ts` mocks `globalThis.fetch` and asserts the request payload and the `ok`/`message` mapping for 201 and 400.
+  - `TextField`, `AlertBox` and `ActionButton` specs cover the modifier classes, error-over-success precedence, click and submit events, and the disabled state.
+  - `MainForm.spec.tsx` is a render smoke test only; the real form behaviour is covered end to end.
+- **E2E tests** with Cypress (`cypress/e2e/app.cy.ts`, 13 cases): empty state, one case per validation message (required name and e-mail, e-mail pattern, required password, fewer and more than six digits, below and above the range, no equal adjacents, descending digits), a successful submission with `cy.intercept` stubbing the POST, and a responsive check that asserts computed CSS at `macbook-16` and `iphone-xr` viewports.
+- **Lint:** `next lint` with `next/core-web-vitals`.
+- There is no CI pipeline and no coverage report; `test:ci` and `e2e:ci` are the commands a pipeline would run.
 
 ```bash
+npm run lint        # ESLint
+npm test            # Jest in watch mode
+npm run test:ci     # Jest, single run
+npm run e2e         # starts the dev server, opens Cypress
+npm run e2e:ci      # starts the dev server, runs Cypress headless
+```
+
+---
+
+## 🚀 Getting started
+
+Requires **Node.js 20** (see `.tool-versions`).
+
+```bash
+git clone https://github.com/hebertpaziam/password-rules-form.git
+cd password-rules-form
 npm install
+npm run dev         # http://localhost:3000
 ```
 
-em seguida rode o servidor de desenvolvimento:
+Production build:
 
 ```bash
-npm run dev
+npm run build
+npm start
 ```
 
-Abra [http://localhost:3000](http://localhost:3000) em seu browser e veja o resultado.
-
-Esse projeto usa [`next/font`](https://nextjs.org/docs/basic-features/font-optimization) para automaticamente otimizar e carregar a Roboto, uma fonte do Google Fonts.
+The API endpoint is the `ENDPOINT_VALID_PASSWORDS` constant in `src/api/password.api.ts`. Point it somewhere else if the mock goes away.
 
 ---
-## Testes Unitários
-Os testes unitários foram desenvolvidos utilizando o [jest](https://jestjs.io/) e com o apoio do [faker.js](https://fakerjs.dev/) para gerar a massa de dados.
 
-É possível rodar os testes de duas maneiras considerando que a primeira tem o objetivo de ser utilizada para desenvolver os testes e a segunda tem o objetivo de ser utilizada em uma futura pipeline de CI/CD
+## 🗂️ Project structure
 
-```bash
-npm run test
 ```
-
-ou
-
-```bash
-npm run test:ci
+src/
+├── api/          # password.api: POST to the endpoint, normalised { ok, message } response
+├── app/          # Next.js App Router: layout (font + global styles), page
+├── components/   # ActionButton, AlertBox, MainForm, TextField (each with .spec and .styles.scss)
+├── interfaces/   # IForm, IResponse
+├── styles/       # ITCSS: 1-settings, 2-tools, 3-generic, 4-base, main
+└── utils/        # validations: rule predicates + the Yup schema
+cypress/e2e/      # app.cy.ts
+instructions/     # original challenge statement (Portuguese) and layout mocks
 ```
 
 ---
-## Testes E2E
-Os testes E2E foram desenvolvidos utilizando o [cypress](https://www.cypress.io/) e com o apoio do [faker.js](https://fakerjs.dev/) para gerar a massa de dados.
 
-É possível rodar os testes de duas maneiras considerando que a primeira tem o objetivo de ser utilizada para desenvolver os testes e a segunda tem o objetivo de ser utilizada em uma futura pipeline de CI/CD
+## 📋 Origin
 
-```bash
-npm run e2e
-```
-
-ou
-
-```bash
-npm run e2e:ci
-```
-
-## Saiba Mais
-
-Para saber mais sobre o Next.js, de uma olhada nos recursos a seguir:
-
-- [Documentação Next.js](https://nextjs.org/docs) - saiba mais sobre as funcionalidades Next.js e sua API.
-- [Aprenda Next.js](https://nextjs.org/learn) - um tutorial interativo de Next.js.
-
-Você pode conferir [o repositório Next.js no GitHub](https://github.com/vercel/next.js/)
+This project started as a take-home technical challenge. The original requirements are summarised in English in [CHALLENGE.md](CHALLENGE.md); the Portuguese statement and mocks are kept untouched in `instructions/`. The UI text is in Portuguese because that is what the mocks specify.
